@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# install-resolve: install DaVinci Resolve (free) in a container via davincibox.
+#   1. Download "DaVinci Resolve" for Linux from
+#      https://www.blackmagicdesign.com/products/davinciresolve  (free account)
+#   2. Run:  install-resolve ~/Downloads/DaVinci_Resolve_*_Linux.zip
+# Works for NVIDIA and AMD - davincibox detects your GPU automatically.
+set -euo pipefail
+
+SRC="${1:-}"
+if [[ -z "${SRC}" || ! -f "${SRC}" ]]; then
+    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+
+if [[ "${SRC}" == *.zip ]]; then
+    echo ">> Unzipping ${SRC}"
+    unzip -q "${SRC}" -d "${WORK}"
+    RUN_FILE="$(find "${WORK}" -name 'DaVinci_Resolve_*_Linux.run' | head -n1)"
+else
+    RUN_FILE="$(realpath "${SRC}")"
+fi
+[[ -n "${RUN_FILE}" ]] || { echo "Could not find the .run installer"; exit 1; }
+
+echo ">> Fetching davincibox setup script"
+curl -fsSL -o "${WORK}/setup.sh" https://raw.githubusercontent.com/zelikos/davincibox/main/setup.sh
+chmod +x "${WORK}/setup.sh" "${RUN_FILE}"
+
+# davincibox needs access to the GPU
+if ! id -nG "${USER}" | grep -qw render; then
+    echo ">> Adding ${USER} to the render and video groups (log out/in afterwards)"
+    sudo usermod -aG render,video "${USER}"
+fi
+
+"${WORK}/setup.sh" "${RUN_FILE}"
+echo "Done! Find DaVinci Resolve in your app menu."
+echo "Tip: use 'resolve-convert' on phone/OBS recordings before importing them."

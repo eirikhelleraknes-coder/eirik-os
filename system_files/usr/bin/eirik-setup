@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# eirik-setup: one-time personal setup, runs automatically on first login.
+# Safe to re-run any time:  eirik-setup        (skips finished steps)
+#                           eirik-setup --force (redo everything)
+set -uo pipefail
+
+STATE="${HOME}/.config/eirik-os"
+SHARE=/usr/share/eirik-os
+SERVER_HOST="e-server"
+mkdir -p "${STATE}"
+[[ "${1:-}" == "--force" ]] && rm -f "${STATE}"/step-*
+
+export NPM_CONFIG_PREFIX="${HOME}/.npm-global"
+export PATH="${HOME}/.local/bin:${HOME}/.npm-global/bin:${PATH}"
+
+bold=$'\e[1m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
+say()  { echo; echo "${bold}==> $*${reset}"; }
+ok()   { echo "${green}✔ $*${reset}"; }
+warn() { echo "${yellow}! $*${reset}"; }
+ask()  { local a; read -r -p "$1 [Y/n] " a; [[ -z "${a}" || "${a}" =~ ^[Yy] ]]; }
+
+# step <name> <function>: run a step once, remember success
+step() {
+    if [[ -f "${STATE}/step-$1" ]]; then ok "$1 (already done)"; return; fi
+    say "$1"
+    if "$2"; then touch "${STATE}/step-$1"; ok "$1"; else warn "$1 failed - re-run 'eirik-setup' later"; fi
+}
+
+cat <<EOF
+${bold}
+  ┌──────────────────────────────────────────────┐
+  │   Welcome home! Finishing eirik-os setup...  │
+  └──────────────────────────────────────────────┘${reset}
+This takes ~5-10 minutes. You'll be asked for your password and a couple of logins.
+EOF
+
+# ── 0. Wait for the background Flatpak installer ────────────────────────────
+wait_flatpaks() {
+    local state
+    while state="$(systemctl show -p ActiveState --value eirik-os-flatpaks.service)"; [[ "${state}" == "activating" ]]; do
+        echo "   ...apps are still installing in the background (Zen, Vesktop, Spotify...). Waiting."
+        sleep 15
+    done
+    return 0
+}
+say "Checking background app installs"
+wait_flatpaks; ok "Flatpak apps ready"
+
+# ── 1. Tailscale ────────────────────────────────────────────────────────────
+do_tailscale() {
+    echo "A login link will appear - open it and sign in to your Tailscale account."
+    sudo tailscale up --operator="${USER}" --accept-dns=true --accept-routes
+}
+step tailscale do_tailscale
+
+# ── 2. SSH config for the home server ───────────────────────────────────────
+do_ssh() {
+    local user
+    read -r -p "Username on ${SERVER_HOST} [${USER}]: " user
+    user="${user:-${USER}}"
+    mkdir -p "${HOME}/.ssh" && chmod 700 "${HOME}/.ssh"
+    touch "${HOME}/.ssh/config" && chmod 600 "${HOME}/.ssh/config"
+    if ! grep -q "^Host server ${SERVER_HOST}" "${HOME}/.ssh/config"; then
+        cat >> "${HOME}/.ssh/config" <<EOF
+
+# Home server over Tailscale (MagicDNS). Usage: ssh server
+Host server ${SERVER_HOST}
+    HostName ${SERVER_HOST}
+    User ${user}
+    ServerAliveInterval 30
+    ServerAliveCountMax 4
+EOF
+    fi
+    echo "Added 'ssh server' -> ${user}@${SERVER_HOST}"
+    echo
+    echo "SSH keys live in Bitwarden. Do this now (or later):"
+    echo "  1. Open Bitwarden -> log in -> Settings -> enable 'SSH agent'"
+    echo "  2. New item -> SSH key (generate or import your existing key)"
+    echo "  3. Copy the public key to the server's ~/.ssh/authorized_keys"
+    echo "     (Bitwarden: open the key item -> copy public key)"
+    echo "  4. Log out and back in once, then test with:  ssh server"
+}
+step ssh-config do_ssh
+
+# ── 3. Claude Code + Gemini CLI ─────────────────────────────────────────────
+do_ai_clis() {
+    mkdir -p "${NPM_CONFIG_PREFIX}"
+    curl -fsSL https://claude.ai/install.sh | bash || npm install -g @anthropic-ai/claude-code
+    npm install -g @google/gemini-cli
+    echo "Run 'claude' and 'gemini' once to log in."
+}
+step ai-clis do_ai_clis
+
+# ── 4. VS Code extensions ───────────────────────────────────────────────────
+do_vscode() {
+    code --install-extension ms-vscode-remote.remote-ssh --force
+    code --install-extension ms-vscode-remote.remote-ssh-edit --force
+}
+step vscode do_vscode
+
+# ── 5. GitHub CLI login ─────────────────────────────────────────────────────
+do_gh() {
+    if ask "Log in to GitHub now (sets up git credentials too)?"; then
+        gh auth login --git-protocol https --web && gh auth setup-git
+    fi
+    if [[ -z "$(git config --global user.name)" ]]; then
+        local name email
+        read -r -p "git name: " name; read -r -p "git email: " email
+        git config --global user.name "${name}"
+        git config --global user.email "${email}"
+        git config --global init.defaultBranch main
+    fi
+}
+step github do_gh
+
+# ── 6. EasyEffects mic noise-suppression preset ─────────────────────────────
+do_easyeffects() {
+    local d
+    for d in "${HOME}/.var/app/com.github.wwmm.easyeffects/config/easyeffects/input" \
+             "${HOME}/.var/app/com.github.wwmm.easyeffects/data/easyeffects/input"; do
+        mkdir -p "${d}"
+        cp -f "${SHARE}/easyeffects/input/"*.json "${d}/"
+    done
+    echo "Open EasyEffects -> Presets -> Input -> load 'Mic-NoiseSuppression'."
+    echo "Then in EasyEffects settings enable 'Launch service at system startup'."
+}
+step easyeffects do_easyeffects
+
+# ── 7. Syncthing (for your Obsidian vault) ──────────────────────────────────
+do_syncthing() {
+    mkdir -p "${HOME}/Documents/Obsidian"
+    systemctl --user enable --now syncthing.service
+    echo "Syncthing UI: http://127.0.0.1:8384  - pair your phone/server later."
+    echo "Create your Obsidian vault in ~/Documents/Obsidian and share that folder."
+}
+step syncthing do_syncthing
+
+# ── 8. Arch Linux distrobox for tinkering ───────────────────────────────────
+do_arch() {
+    distrobox create --yes --name arch --image docker.io/library/archlinux:latest
+    echo "Enter it any time with:  distrobox enter arch"
+}
+step arch-distrobox do_arch
+
+touch "${STATE}/setup-done"
+cat <<EOF
+
+${green}${bold}All done!${reset}
+Remaining manual bits:
+  • Bitwarden: enable SSH agent + add your key, then 'ssh server'
+  • Run 'claude' and 'gemini' once to log in
+  • EasyEffects: load the 'Mic-NoiseSuppression' preset
+  • DaVinci Resolve: download it, then 'install-resolve ~/Downloads/DaVinci_Resolve_*.zip'
+  • Steam: log in, enable Steam Play for all titles (Settings -> Compatibility)
+
+Re-run this script any time with: eirik-setup
+EOF

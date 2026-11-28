@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=eirik-os first-time setup
+Comment=Finish setting up Tailscale, SSH, CLI tools and more
+Exec=sh -c 'test -f "$HOME/.config/eirik-os/setup-done" || konsole --hold -e eirik-setup'
+Icon=system-run
+Terminal=false
+X-KDE-autostart-phase=2
+OnlyShowIn=KDE;

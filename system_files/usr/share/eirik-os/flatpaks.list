@@ -1,0 +1,13 @@
+# Flatpaks installed system-wide on first boot (and whenever this list changes).
+# One Flathub app ID per line. Find IDs at https://flathub.org
+app.zen_browser.zen
+dev.vencord.Vesktop
+com.spotify.Client
+org.prismlauncher.PrismLauncher
+com.bitwarden.desktop
+md.obsidian.Obsidian
+com.github.wwmm.easyeffects
+com.vysp3r.ProtonPlus
+io.missioncenter.MissionCenter
+org.localsend.localsend_app
+org.videolan.VLC

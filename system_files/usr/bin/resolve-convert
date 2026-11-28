@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# resolve-convert: make videos editable in the FREE DaVinci Resolve on Linux.
+# Free Resolve on Linux can't decode H.264/H.265 video or AAC audio, so this
+# converts clips to DNxHR HQ + PCM audio in a .mov container.
+#
+# Usage:  resolve-convert clip1.mp4 [clip2.mkv ...]
+#         resolve-convert *.mp4
+# Output: <name>_resolve.mov next to each input file.
+set -euo pipefail
+
+if [[ $# -eq 0 ]]; then
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+fi
+
+for src in "$@"; do
+    [[ -f "${src}" ]] || { echo "Skipping '${src}' (not a file)"; continue; }
+    out="${src%.*}_resolve.mov"
+    echo ">> ${src}  ->  ${out}"
+    ffmpeg -hide_banner -loglevel warning -stats -y -i "${src}" \
+        -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p \
+        -c:a pcm_s16le \
+        "${out}"
+done
+echo "Done. Import the *_resolve.mov files into Resolve."
